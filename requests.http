@@ -1,0 +1,186 @@
+@baseUrl = http://localhost:8080
+
+############################################################
+# 1. VALIDATION & AUTH GUARDS (Expected: 400 / 401)
+############################################################
+
+### 1A. Bad registration (invalid house, short codename & password)
+# Expected: 400 Bad Request with binding error details
+POST {{baseUrl}}/agents/register
+Content-Type: application/json
+
+{
+  "codename": "pa",
+  "house": "smuggler",
+  "password": "123"
+}
+
+### 1B. Hit protected route with NO token
+# Expected: 401 Unauthorized
+GET {{baseUrl}}/agents/me
+
+### 1C. Hit protected route with FAKE token
+# Expected: 401 Unauthorized
+GET {{baseUrl}}/agents/me
+Authorization: Bearer not-a-real-jwt-token
+
+
+############################################################
+# 2. AGENT 1: PAUL (HOUSE ATREIDES)
+############################################################
+
+### 2A. Register Paul
+# Expected: 201 Created (check: NO password_hash in response!)
+POST {{baseUrl}}/agents/register
+Content-Type: application/json
+
+{
+  "codename": "muaddib",
+  "house": "atreides",
+  "password": "desertpower123"
+}
+
+### 2B. Duplicate registration (same codename)
+# Expected: 409 Conflict
+POST {{baseUrl}}/agents/register
+Content-Type: application/json
+
+{
+  "codename": "muaddib",
+  "house": "fremen",
+  "password": "anotherpassword"
+}
+
+### 2C. Login Paul with WRONG password
+# Expected: 401 Unauthorized
+POST {{baseUrl}}/agents/login
+Content-Type: application/json
+
+{
+  "codename": "muaddib",
+  "password": "wrongpassword"
+}
+
+### 2D. Login Paul (captures Paul's JWT automatically)
+# Expected: 200 OK with {"token": "..."}
+# @name loginPaul
+POST {{baseUrl}}/agents/login
+Content-Type: application/json
+
+{
+  "codename": "muaddib",
+  "password": "desertpower123"
+}
+
+### 2E. Paul checks his own profile
+# Expected: 200 OK (id, codename="muaddib", house="atreides", NO password_hash)
+@paulToken = {{loginPaul.response.body.token}}
+GET {{baseUrl}}/agents/me
+Authorization: Bearer {{paulToken}}
+
+
+############################################################
+# 3. SPICE LOGS (VALIDATION, ZERO-VALUE BOOL & FORGERY TEST)
+############################################################
+
+### 3A. Invalid spice log (spice_kg must be > 0, sector too short)
+# Expected: 400 Bad Request
+POST {{baseUrl}}/spice
+Authorization: Bearer {{paulToken}}
+Content-Type: application/json
+
+{
+  "sector": "A",
+  "spice_kg": 0,
+  "sandworm_spotted": true
+}
+
+### 3B. Valid spice log with sandworm_spotted = FALSE (tests the bool zero-value trap!)
+# Expected: 201 Created (captures log ID automatically)
+# @name createPaulLog1
+POST {{baseUrl}}/spice
+Authorization: Bearer {{paulToken}}
+Content-Type: application/json
+
+{
+  "sector": "Deep Desert South",
+  "spice_kg": 450,
+  "sandworm_spotted": false
+}
+
+### 3C. Valid spice log + FORGED agent_id in JSON body
+# Expected: 201 Created — CHECK that returned agent_id is STILL Paul's ID, NOT 999!
+POST {{baseUrl}}/spice
+Authorization: Bearer {{paulToken}}
+Content-Type: application/json
+
+{
+  "agent_id": 999,
+  "sector": "Sietch Tabr Ridge",
+  "spice_kg": 1200,
+  "sandworm_spotted": true
+}
+
+### 3D. Paul lists his spice logs
+# Expected: 200 OK with array of 2 logs
+GET {{baseUrl}}/spice
+Authorization: Bearer {{paulToken}}
+
+
+############################################################
+# 4. AGENT 2: FEYD (HOUSE HARKONNEN) — ISOLATION TESTS
+############################################################
+
+### 4A. Register Feyd
+# Expected: 201 Created
+POST {{baseUrl}}/agents/register
+Content-Type: application/json
+
+{
+  "codename": "feydrautha",
+  "house": "harkonnen",
+  "password": "giediprime123"
+}
+
+### 4B. Login Feyd (captures Feyd's JWT automatically)
+# Expected: 200 OK
+# @name loginFeyd
+POST {{baseUrl}}/agents/login
+Content-Type: application/json
+
+{
+  "codename": "feydrautha",
+  "password": "giediprime123"
+}
+
+### 4C. Feyd lists spice logs (must NOT see Paul's logs!)
+# Expected: 200 OK with empty array []
+@feydToken = {{loginFeyd.response.body.token}}
+GET {{baseUrl}}/spice
+Authorization: Bearer {{feydToken}}
+
+### 4D. Feyd tries to DELETE Paul's first spice log!
+# Expected: 404 Not Found (blocked by agent_id ownership check!)
+@paulLogId = {{createPaulLog1.response.body.$.id}}
+DELETE {{baseUrl}}/spice/{{paulLogId}}
+Authorization: Bearer {{feydToken}}
+
+
+############################################################
+# 5. OWNERSHIP DELETE & DOUBLE-DELETE CHECK
+############################################################
+
+### 5A. Paul deletes his OWN first spice log
+# Expected: 200 OK
+DELETE {{baseUrl}}/spice/1
+Authorization: Bearer {{paulToken}}
+
+### 5B. Paul tries to delete the SAME log a second time
+# Expected: 404 Not Found
+DELETE {{baseUrl}}/spice/1
+Authorization: Bearer {{paulToken}}
+
+### 5C. Paul lists spice logs again (should only have 1 log left)
+# Expected: 200 OK with array of 1 log ("Sietch Tabr Ridge")
+GET {{baseUrl}}/spice
+Authorization: Bearer {{paulToken}}
