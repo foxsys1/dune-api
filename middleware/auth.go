@@ -11,13 +11,13 @@ func AuthMiddleware(jwtSecret []byte) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authorization := c.GetHeader("Authorization")
 		if !strings.HasPrefix(authorization, "Bearer ") {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"err": "the authorization header has no prefix: Bearer "})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"err": "the authorization header has no prefix: Bearer "})
 			return
 		}
 		tokenString := strings.TrimPrefix(authorization, "Bearer ")
 		claims, err := utils.ParseToken(tokenString, jwtSecret)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"err": "failed to parse token"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"err": "failed to parse token"})
 			return
 		}
 		c.Set("agent_id", claims.AgentID)
